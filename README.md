@@ -139,6 +139,12 @@ with PD42S1(gear_ratio=4.0, zero_offset=27308) as motor:  # raw pos 27308 = logi
   # Customize speed, pause, gear ratio, offset, or finite cycle count:
   uv run python examples/sweep_90.py -g 4 -o 27308 --rpm 200 --pause 0.5 --cycles 5
   ```
+- **[examples/slider_control.py](examples/slider_control.py)** — Real-time **Web UI** angle slider (`http://127.0.0.1:8765`, stdlib HTTP + SSE, zero extra deps) with live SVG dial, RPM/accel tuning, live gear ratio & offset controls, presets, `Set Zero Here`, and Enable/Disable toggle:
+  ```bash
+  uv run python examples/slider_control.py
+  # Or restrict range to -90°..+90° / listen on LAN:
+  uv run python examples/slider_control.py -g 4 -o 27308 --min-deg -90 --max-deg 90 --host 0.0.0.0
+  ```
 
 ## Documentation
 
