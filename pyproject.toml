@@ -1,13 +1,15 @@
 [project]
 name = "alientek-pd42s1"
 version = "0.1.0"
-description = "Add your description here"
+description = "Python library and CLI to control the ALIENTEK (正点原子) PD42S1 FOC closed-loop stepper motor driver over USB Type-C / UART"
 readme = "README.md"
 authors = [
     { name = "Kam Ho", email = "71874669+Leung-Kam-Ho@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pyserial>=3.5",
+]
 
 [project.scripts]
 alientek-pd42s1 = "alientek_pd42s1:main"
@@ -15,3 +17,8 @@ alientek-pd42s1 = "alientek_pd42s1:main"
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
