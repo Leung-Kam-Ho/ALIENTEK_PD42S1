@@ -333,11 +333,19 @@ class SystemStatus:
     def target_position_degrees(self) -> float:
         return counts_to_degrees(self.target_position)
 
-    def output_position_degrees(self, gear_ratio: float = 1.0) -> float:
-        return counts_to_degrees(self.position, gear_ratio=gear_ratio)
+    def output_position_degrees(
+        self,
+        gear_ratio: float = 1.0,
+        zero_offset: int = 0,
+    ) -> float:
+        return counts_to_degrees(self.position - zero_offset, gear_ratio=gear_ratio)
 
-    def output_target_position_degrees(self, gear_ratio: float = 1.0) -> float:
-        return counts_to_degrees(self.target_position, gear_ratio=gear_ratio)
+    def output_target_position_degrees(
+        self,
+        gear_ratio: float = 1.0,
+        zero_offset: int = 0,
+    ) -> float:
+        return counts_to_degrees(self.target_position - zero_offset, gear_ratio=gear_ratio)
 
 
 @dataclass(frozen=True, slots=True)

@@ -69,6 +69,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="Gear reduction ratio (motor turns per 1 output turn, e.g. 4 for 1:4 gearbox; default: 1.0)",
     )
+    parser.add_argument(
+        "-o",
+        "--offset",
+        type=int,
+        default=0,
+        help="Software zero offset in raw encoder counts (e.g. 27308 means raw pos 27308 is 0 deg; default: 0)",
+    )
 
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -134,12 +141,14 @@ def build_parser() -> argparse.ArgumentParser:
 def _print_status_line(motor: PD42S1) -> None:
     st = motor.get_system_status()
     state = motor.get_motor_state()
-    deg = st.output_position_degrees(motor.gear_ratio)
+    logical_pos = st.position - motor.zero_offset
+    deg = st.output_position_degrees(motor.gear_ratio, motor.zero_offset)
+    raw_part = f" [raw={st.position:+d}]" if motor.zero_offset != 0 else ""
     print(
         f"Vbus={st.bus_voltage_v:5.2f}V | "
         f"I={st.phase_current_ma:+5d}mA | "
         f"Speed={st.speed_rpm:+5d}RPM | "
-        f"Pos={st.position:+9d} ({deg:+8.2f} deg) | "
+        f"Pos={logical_pos:+9d} ({deg:+8.2f} deg){raw_part} | "
         f"Err={st.position_error:+5d} | "
         f"State={state.name} | "
         f"En={int(st.enabled)} InPos={int(st.in_position)} Stall={int(st.stalled)}"
@@ -165,6 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             address=args.address,
             baudrate=args.baudrate,
             gear_ratio=args.gear_ratio,
+            zero_offset=args.offset,
         ) as motor:
             if args.cmd == "info":
                 ver = motor.get_version()
@@ -172,7 +182,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 state = motor.get_motor_state()
                 cfg = motor.get_config()
                 homing = motor.get_homing_config()
-                out_deg = st.output_position_degrees(motor.gear_ratio)
+                logical_pos = st.position - motor.zero_offset
+                logical_target = st.target_position - motor.zero_offset
+                out_deg = st.output_position_degrees(motor.gear_ratio, motor.zero_offset)
                 print(f"Port:            {motor.port} (addr={motor.address})")
                 print(f"Firmware / HW:   {ver.firmware} / {ver.hardware}")
                 if motor.gear_ratio != 1.0:
@@ -180,15 +192,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"Gear Ratio:      1:{motor.gear_ratio:g} "
                         f"({motor.counts_per_rev:g} counts/output rev)"
                     )
+                if motor.zero_offset != 0:
+                    print(f"Zero Offset:     {motor.zero_offset} counts")
                 print(f"Bus Voltage:     {st.bus_voltage_v:.2f} V")
                 print(f"Phase Current:   {st.phase_current_ma} mA")
                 print(
                     f"Motor Params:    R={st.resistance_ohm:.3f} Ohm, "
                     f"L={st.inductance_mh:.3f} mH, Flux={st.flux_mwb:.3f} mWb"
                 )
+                raw_suffix = f" [raw={st.position}]" if motor.zero_offset != 0 else ""
                 print(
-                    f"Position:        {st.position} counts ({out_deg:.2f} deg), "
-                    f"Target={st.target_position}, Error={st.position_error}"
+                    f"Position:        {logical_pos} counts ({out_deg:.2f} deg){raw_suffix}, "
+                    f"Target={logical_target}, Error={st.position_error}"
                 )
                 print(f"Speed:           {st.speed_rpm} RPM")
                 print(
@@ -280,7 +295,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         wait=args.wait,
                         timeout=args.timeout,
                     )
-                    print(f"Moved to absolute {counts} counts ({out_deg:.2f} deg).")
+                    raw_info = (
+                        f" [raw={counts + motor.zero_offset}]" if motor.zero_offset != 0 else ""
+                    )
+                    print(f"Moved to absolute {counts} counts ({out_deg:.2f} deg){raw_info}.")
                 else:
                     motor.move_relative(
                         counts,

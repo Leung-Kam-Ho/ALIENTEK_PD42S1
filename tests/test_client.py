@@ -185,3 +185,42 @@ def test_gear_ratio_scaling() -> None:
     # Changing gear_ratio dynamically updates counts_per_rev
     motor.gear_ratio = 2.0
     assert motor.counts_per_rev == 102400.0
+
+
+def test_zero_offset() -> None:
+    """Verify zero_offset shifts absolute targets and logical position readouts."""
+    offset = 27308
+    ser = FakeSerial(
+        [
+            make_reply(0x01, Command.SET_WORK_MODE),
+            make_reply(0x01, Command.ABS_POSITION_CONTROL),
+            make_reply(0x01, Command.SET_WORK_MODE),
+            make_reply(0x01, Command.ABS_POSITION_CONTROL),
+            make_reply(0x01, Command.SET_WORK_MODE),
+            make_reply(0x01, Command.ABS_POSITION_CONTROL),
+            make_reply(0x01, Command.READ_POSITION, ResultCode.OK, struct.pack(">i", offset)),
+            make_reply(0x01, Command.READ_POSITION, ResultCode.OK, struct.pack(">i", offset + 51200)),
+            make_reply(0x01, Command.READ_POSITION, ResultCode.OK, struct.pack(">i", offset)),
+        ]
+    )
+    motor = PD42S1(serial_conn=ser, gear_ratio=4.0, zero_offset=offset)
+    assert motor.zero_offset == offset
+
+    # Logical 0 deg -> raw target 26453 (CW)
+    motor.move_absolute_degrees(0.0, speed_rpm=300, acceleration=50)
+    assert struct.unpack(">BBHI", ser.tx_log[1][3:-2]) == (Direction.CW, 50, 300, offset)
+
+    # Logical +90 deg (with 1:4 gear) -> raw target 26453 + 51200 = 77653 (CW)
+    motor.move_absolute_degrees(90.0, speed_rpm=300, acceleration=50)
+    assert struct.unpack(">BBHI", ser.tx_log[3][3:-2]) == (Direction.CW, 50, 300, offset + 51200)
+
+    # Logical -90 deg -> raw target 26453 - 51200 = -24747 -> CCW, 24747
+    motor.move_absolute_degrees(-90.0, speed_rpm=300, acceleration=50)
+    assert struct.unpack(">BBHI", ser.tx_log[5][3:-2]) == (Direction.CCW, 50, 300, 51200 - offset)
+
+    # Readout at raw == offset -> logical 0 counts / 0.0 deg
+    assert motor.get_position() == 0
+    # Readout at raw == offset + 51200 -> logical 90.0 deg
+    assert motor.get_position_degrees() == pytest.approx(90.0)
+    # get_raw_position() returns unshifted hardware count
+    assert motor.get_raw_position() == offset
