@@ -122,6 +122,7 @@ class PD42S1:
         baudrate: int = DEFAULT_BAUDRATE,
         timeout: float = 0.5,
         gear_ratio: float = 1.0,
+        zero_offset: int = 0,
         auto_switch_mode: bool = True,
         serial_conn: SerialLike | None = None,
     ) -> None:
@@ -139,6 +140,10 @@ class PD42S1:
                 requires ``4 * 51200 = 204800`` encoder counts). Applies to degree
                 and revolution position methods; raw count methods and motor RPM
                 remain in native motor units.
+            zero_offset: Software zero offset in raw encoder counts (e.g. ``27308``
+                when raw encoder position ``27308`` corresponds to mechanical ``0``).
+                Logical position is ``raw - zero_offset``; absolute moves send
+                ``target + zero_offset`` to the driver.
             auto_switch_mode: If True, automatically switches work mode via
                 ``0x62`` when needed (not required on all firmware, safe no-op if
                 already in matching mode).
@@ -150,6 +155,7 @@ class PD42S1:
         self.baudrate = baudrate
         self.timeout = timeout
         self.gear_ratio = gear_ratio
+        self.zero_offset = zero_offset
         self.auto_switch_mode = auto_switch_mode
         self._lock = threading.RLock()
         self._owns_serial = serial_conn is None
@@ -179,6 +185,15 @@ class PD42S1:
         if value <= 0:
             raise ValueError(f"gear_ratio must be > 0, got {value}")
         self._gear_ratio = float(value)
+
+    @property
+    def zero_offset(self) -> int:
+        """Software zero offset in raw encoder counts (logical 0 = raw ``zero_offset``)."""
+        return self._zero_offset
+
+    @zero_offset.setter
+    def zero_offset(self, value: int) -> None:
+        self._zero_offset = int(value)
 
     @property
     def counts_per_rev(self) -> float:
@@ -424,20 +439,29 @@ class PD42S1:
             raise ProtocolError(f"Expected 2 speed bytes, got {len(resp.data)}")
         return struct.unpack(">h", resp.data)[0]
 
-    def get_position(self) -> int:
-        """Read real-time motor position in encoder counts (51200 counts/rev) (Command 0x2A)."""
+    def get_raw_position(self) -> int:
+        """Read unshifted raw hardware encoder position in counts (51200 counts/rev) (Command 0x2A)."""
         resp = self.send_command(Command.READ_POSITION)
         assert resp is not None
         if len(resp.data) != 4:
             raise ProtocolError(f"Expected 4 position bytes, got {len(resp.data)}")
         return struct.unpack(">i", resp.data)[0]
 
+    def get_position(self) -> int:
+        """Read real-time position in encoder counts minus ``zero_offset`` (Command 0x2A)."""
+        return self.get_raw_position() - self._zero_offset
+
+    def set_zero_offset_here(self) -> int:
+        """Set ``zero_offset`` to the current raw encoder position and return it."""
+        self._zero_offset = self.get_raw_position()
+        return self._zero_offset
+
     def get_position_degrees(self) -> float:
-        """Read real-time output-shaft position in degrees (scaled by ``gear_ratio``)."""
+        """Read real-time output-shaft position in degrees (adjusted by ``zero_offset`` and ``gear_ratio``)."""
         return counts_to_degrees(self.get_position(), gear_ratio=self._gear_ratio)
 
     def get_position_revolutions(self) -> float:
-        """Read real-time output-shaft position in revolutions (scaled by ``gear_ratio``)."""
+        """Read real-time output-shaft position in revolutions (adjusted by ``zero_offset`` and ``gear_ratio``)."""
         return counts_to_revolutions(self.get_position(), gear_ratio=self._gear_ratio)
 
     def get_position_error(self) -> int:
@@ -720,21 +744,30 @@ class PD42S1:
     ) -> None:
         """Move to an absolute position in encoder counts (51200 counts/rev) (Command 0xF2).
 
-        If ``direction`` is omitted, negative ``position`` selects ``Direction.CCW``
-        and non-negative selects ``Direction.CW`` with ``abs(position)`` sent on the wire.
+        Adds ``zero_offset`` to ``position`` before sending the raw target to the driver,
+        so ``position=0`` moves to raw count ``zero_offset``.
+        If ``direction`` is omitted, negative targets select ``Direction.CCW`` and
+        non-negative targets select ``Direction.CW`` with ``abs(raw_target)`` on the wire.
         """
         _validate_range("acceleration", acceleration, 0, 200)
         _validate_range("speed_rpm", speed_rpm, 0, 6000)
         if direction is None:
-            direction = Direction.CCW if position < 0 else Direction.CW
-            pos_mag = abs(position)
+            raw_target = position + self._zero_offset
+            wire_dir = Direction.CCW if raw_target < 0 else Direction.CW
+            pos_mag = abs(raw_target)
+        elif self._zero_offset != 0:
+            signed_pos = -position if direction == Direction.CCW else position
+            raw_target = signed_pos + self._zero_offset
+            wire_dir = Direction.CCW if raw_target < 0 else Direction.CW
+            pos_mag = abs(raw_target)
         else:
+            wire_dir = direction
             pos_mag = position
         _validate_range("position", pos_mag, 0, 0xFFFFFFFF)
 
         if self.auto_switch_mode:
             self.set_work_mode(WorkMode.POSITION)
-        payload = struct.pack(">BBHI", int(direction), acceleration, speed_rpm, pos_mag)
+        payload = struct.pack(">BBHI", int(wire_dir), acceleration, speed_rpm, pos_mag)
         self.send_command(Command.ABS_POSITION_CONTROL, payload)
 
         if wait:
