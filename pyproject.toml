@@ -1,0 +1,17 @@
+[project]
+name = "alientek-pd42s1"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Kam Ho", email = "71874669+Leung-Kam-Ho@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+alientek-pd42s1 = "alientek_pd42s1:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
